@@ -41,15 +41,16 @@ app.get("/check-backend", async (req, res) => {
         console.error("Backend DOWN:", error.message);
 
         if (!alertSent) {
-            try {
-                await transporter.sendMail({
-                    from: process.env.EMAIL_USER,
+            alertSent = true; // Set this immediately to prevent duplicate triggers
+            
+            transporter.sendMail({
+                from: process.env.EMAIL_USER,
 
-                    to: process.env.ALERT_EMAILS ? process.env.ALERT_EMAILS.split(',') : [],
+                to: process.env.ALERT_EMAILS ? process.env.ALERT_EMAILS.split(',') : [],
 
-                    subject: "URGENT: Production Backend is DOWN",
+                subject: "URGENT: Production Backend is DOWN",
 
-                    text: `
+                text: `
 Production backend is currently unreachable.
 
 URL: ${MAIN_BACKEND}
@@ -63,16 +64,13 @@ Possible causes:
 - Service suspension
 - Deployment failure
 - Backend crash
-                    `
-                });
-
-                alertSent = true;
-
+                `
+            }).then(() => {
                 console.log("Alert email sent.");
-
-            } catch (emailError) {
+            }).catch(emailError => {
                 console.error("Failed to send alert email:", emailError);
-            }
+                alertSent = false; // Reset if failed so it can try again next time
+            });
         }
 
         // IMPORTANT
