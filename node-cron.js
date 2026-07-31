@@ -11,10 +11,42 @@ const transporter = nodemailer.createTransport({
     auth: {
         user: process.env.EMAIL_USER,
         pass: process.env.EMAIL_APP_PASSWORD
-    }
+    },
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000
 });
 
 let alertSent = false;
+
+async function sendAlertEmail(errorMessage) {
+    const recipients = process.env.ALERT_EMAILS ? process.env.ALERT_EMAILS.split(',') : [];
+
+    console.log(`Attempting to send alert email to: ${recipients.join(', ')}`);
+
+    await transporter.sendMail({
+        from: process.env.EMAIL_USER,
+        to: recipients,
+        subject: "URGENT: Production Backend is DOWN",
+        text: `
+Production backend is currently unreachable.
+
+URL: ${MAIN_BACKEND}
+Time: ${new Date().toISOString()}
+Error: ${errorMessage}
+
+Please check the Render dashboard immediately.
+
+Possible causes:
+- Render payment failure
+- Service suspension
+- Deployment failure
+- Backend crash
+        `
+    });
+
+    console.log("Alert email sent successfully.");
+}
 
 app.get("/check-backend", async (req, res) => {
     try {
@@ -40,43 +72,25 @@ app.get("/check-backend", async (req, res) => {
 
         console.error("Backend DOWN:", error.message);
 
+        let emailStatus = "skipped (already alerted)";
+
         if (!alertSent) {
-            alertSent = true; // Set this immediately to prevent duplicate triggers
-            
-            transporter.sendMail({
-                from: process.env.EMAIL_USER,
-
-                to: process.env.ALERT_EMAILS ? process.env.ALERT_EMAILS.split(',') : [],
-
-                subject: "URGENT: Production Backend is DOWN",
-
-                text: `
-Production backend is currently unreachable.
-
-URL: ${MAIN_BACKEND}
-Time: ${new Date().toISOString()}
-Error: ${error.message}
-
-Please check the Render dashboard immediately.
-
-Possible causes:
-- Render payment failure
-- Service suspension
-- Deployment failure
-- Backend crash
-                `
-            }).then(() => {
-                console.log("Alert email sent.");
-            }).catch(emailError => {
-                console.error("Failed to send alert email:", emailError);
-                alertSent = false; // Reset if failed so it can try again next time
-            });
+            try {
+                await sendAlertEmail(error.message);
+                alertSent = true;
+                emailStatus = "sent";
+            } catch (emailError) {
+                console.error("Failed to send alert email:", emailError.message);
+                emailStatus = `failed: ${emailError.message}`;
+                // alertSent stays false so it retries next time
+            }
         }
 
         // IMPORTANT
         return res.status(200).json({
             status: "main-backend-down",
-            alertSent
+            alertSent,
+            emailStatus
         });
     }
 });
